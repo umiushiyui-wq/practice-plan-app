@@ -10,7 +10,14 @@ import {
   useLocalPracticeState
 } from "@/components/LocalPracticeApp";
 
-type InviteStatus = "idle" | "sending" | "done" | "error";
+type InviteStatus = "idle" | "checking" | "previewed" | "sending" | "done" | "error";
+type InviteCandidate = { memberId: string; name: string; slackUserId: string };
+type InvitePreview = {
+  channelId: string;
+  candidates: InviteCandidate[];
+  alreadyMemberCount: number;
+  missingSlackUserIds: { memberId: string; name: string }[];
+};
 type OutsidersStatus = "idle" | "checking" | "done" | "error";
 type Outsider = { memberId: string; name: string; slackUserId: string };
 
@@ -29,6 +36,8 @@ export function PieceMembersApp({ pieceId }: { pieceId: string }) {
 
   const [inviteStatus, setInviteStatus] = useState<InviteStatus>("idle");
   const [inviteMessage, setInviteMessage] = useState("");
+  const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null);
+  const [selectedInviteIds, setSelectedInviteIds] = useState<Set<string>>(new Set());
   const [outsidersStatus, setOutsidersStatus] = useState<OutsidersStatus>("idle");
   const [outsidersMessage, setOutsidersMessage] = useState("");
   const [outsiders, setOutsiders] = useState<Outsider[]>([]);
@@ -41,10 +50,70 @@ export function PieceMembersApp({ pieceId }: { pieceId: string }) {
     });
   }
 
-  async function inviteMembersToChannel() {
+  async function previewInviteCandidates() {
     const trimmedChannelId = (piece?.slackChannelId ?? "").trim();
     if (!trimmedChannelId) return;
-    if (!confirm(`チャンネル（${trimmedChannelId}）にこの曲のメンバーを招待しますか？`)) return;
+
+    setInviteStatus("checking");
+    setInviteMessage("");
+    setInvitePreview(null);
+
+    try {
+      const response = await fetch(`/api/local-state/pieces/${pieceId}/slack-invite`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channelId: trimmedChannelId, dryRun: true })
+      });
+      const payload = await response.json();
+
+      if (!response.ok || !payload.ok) {
+        setInviteStatus("error");
+        setInviteMessage(payload.error ?? "招待候補の取得に失敗しました。");
+        return;
+      }
+
+      const memberOrder = new Map(sortedMembers.map((member, index) => [member.id, index]));
+      const byMemberOrder = (first: { memberId: string }, second: { memberId: string }) =>
+        (memberOrder.get(first.memberId) ?? Number.MAX_SAFE_INTEGER) -
+        (memberOrder.get(second.memberId) ?? Number.MAX_SAFE_INTEGER);
+      const candidates = [...((payload.candidates ?? []) as InviteCandidate[])].sort(byMemberOrder);
+      const missingSlackUserIds = [
+        ...((payload.missingSlackUserIds ?? []) as InvitePreview["missingSlackUserIds"])
+      ].sort(byMemberOrder);
+
+      setInvitePreview({
+        channelId: trimmedChannelId,
+        candidates,
+        alreadyMemberCount: payload.alreadyMemberCount ?? 0,
+        missingSlackUserIds
+      });
+      setSelectedInviteIds(new Set(candidates.map((candidate) => candidate.memberId)));
+      setInviteStatus("previewed");
+      if (candidates.length === 0) {
+        setInviteMessage("招待が必要な人はいません（全員参加済みか、Slack ID未登録です）。");
+      }
+    } catch {
+      setInviteStatus("error");
+      setInviteMessage("招待候補の取得に失敗しました。");
+    }
+  }
+
+  function toggleInviteCandidate(memberId: string) {
+    setSelectedInviteIds((current) => {
+      const next = new Set(current);
+      if (next.has(memberId)) next.delete(memberId);
+      else next.add(memberId);
+      return next;
+    });
+  }
+
+  async function inviteSelectedMembers() {
+    if (!invitePreview) return;
+    const memberIds = invitePreview.candidates
+      .map((candidate) => candidate.memberId)
+      .filter((memberId) => selectedInviteIds.has(memberId));
+    if (memberIds.length === 0) return;
+    if (!confirm(`チャンネル（${invitePreview.channelId}）に ${memberIds.length}人を招待しますか？`)) return;
 
     setInviteStatus("sending");
     setInviteMessage("");
@@ -53,7 +122,7 @@ export function PieceMembersApp({ pieceId }: { pieceId: string }) {
       const response = await fetch(`/api/local-state/pieces/${pieceId}/slack-invite`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channelId: trimmedChannelId })
+        body: JSON.stringify({ channelId: invitePreview.channelId, memberIds })
       });
       const payload = await response.json();
 
@@ -64,6 +133,7 @@ export function PieceMembersApp({ pieceId }: { pieceId: string }) {
       }
 
       setInviteStatus("done");
+      setInvitePreview(null);
       const parts = [`招待 ${payload.invitedCount}人`, `既に参加済み ${payload.alreadyMemberCount}人`];
       if (payload.missingSlackUserIdCount > 0) parts.push(`Slack ID未登録 ${payload.missingSlackUserIdCount}人`);
       if (payload.failures?.length > 0) {
@@ -190,7 +260,7 @@ export function PieceMembersApp({ pieceId }: { pieceId: string }) {
             <h2>Slackチャンネルに招待</h2>
           </div>
           <p className="muted">
-            この曲に乗るメンバーのうち、まだ参加していない人をパブリックチャンネルに招待します。
+            この曲に乗るメンバーのうち、まだ参加していない人をパブリックチャンネルに招待します。まず招待候補を確認してから招待します。
           </p>
           <form
             className="row"
@@ -206,14 +276,72 @@ export function PieceMembersApp({ pieceId }: { pieceId: string }) {
           </form>
           <div className="row">
             <button
+              className="secondary"
               type="button"
-              onClick={inviteMembersToChannel}
-              disabled={inviteStatus === "sending" || !(piece.slackChannelId ?? "").trim()}
+              onClick={previewInviteCandidates}
+              disabled={inviteStatus === "checking" || inviteStatus === "sending" || !(piece.slackChannelId ?? "").trim()}
             >
-              {inviteStatus === "sending" ? "招待中..." : "招待する"}
+              {inviteStatus === "checking" ? "確認中..." : "招待候補を確認"}
             </button>
           </div>
           {inviteMessage ? <p className={inviteStatus === "error" ? "error" : "notice"}>{inviteMessage}</p> : null}
+          {invitePreview ? (
+            <div className="stack">
+              {invitePreview.channelId !== (piece.slackChannelId ?? "").trim() ? (
+                <p className="error">チャンネルIDが変更されました。もう一度「招待候補を確認」してください。</p>
+              ) : null}
+              <p className="muted">
+                招待候補 {invitePreview.candidates.length}人 / 既に参加済み {invitePreview.alreadyMemberCount}人
+                {invitePreview.missingSlackUserIds.length > 0
+                  ? ` / Slack ID未登録 ${invitePreview.missingSlackUserIds.length}人（招待できません）`
+                  : ""}
+              </p>
+              {invitePreview.candidates.map((candidate) => {
+                const member = state.members.find((item) => item.id === candidate.memberId);
+                const section = memberSections[candidate.memberId];
+                return (
+                  <label className="row" key={candidate.memberId}>
+                    <input
+                      type="checkbox"
+                      checked={selectedInviteIds.has(candidate.memberId)}
+                      onChange={() => toggleInviteCandidate(candidate.memberId)}
+                    />
+                    <span>
+                      <strong>{candidate.name}</strong>
+                      <span className="muted">
+                        {" "}
+                        {member ? getInstrumentLabel(member.instrument) : ""}
+                        {section ? ` / ${section}` : ""}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+              {invitePreview.missingSlackUserIds.length > 0 ? (
+                <p className="muted">
+                  Slack ID未登録: {invitePreview.missingSlackUserIds.map((item) => item.name).join("、")}
+                </p>
+              ) : null}
+              {invitePreview.candidates.length > 0 ? (
+                <div className="row">
+                  <button
+                    type="button"
+                    onClick={inviteSelectedMembers}
+                    disabled={
+                      inviteStatus === "sending" ||
+                      selectedInviteIds.size === 0 ||
+                      invitePreview.channelId !== (piece.slackChannelId ?? "").trim()
+                    }
+                  >
+                    {inviteStatus === "sending" ? "招待中..." : `選択した ${selectedInviteIds.size}人を招待する`}
+                  </button>
+                  <button className="secondary" type="button" onClick={() => setInvitePreview(null)} disabled={inviteStatus === "sending"}>
+                    キャンセル
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
 

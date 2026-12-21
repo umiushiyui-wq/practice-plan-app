@@ -131,8 +131,14 @@ export async function POST(request: Request, context: { params: Promise<{ pieceI
     }
 
     const { pieceId } = await context.params;
-    const body = (await request.json().catch(() => null)) as { channelId?: unknown } | null;
+    const body = (await request.json().catch(() => null)) as
+      | { channelId?: unknown; dryRun?: unknown; memberIds?: unknown }
+      | null;
     const channelId = typeof body?.channelId === "string" ? body.channelId.trim() : "";
+    const dryRun = body?.dryRun === true;
+    const selectedMemberIds = Array.isArray(body?.memberIds)
+      ? new Set(body.memberIds.filter((id): id is string => typeof id === "string"))
+      : null;
     if (!channelId) {
       return NextResponse.json({ error: "チャンネルIDを入力してください。" }, { status: 400 });
     }
@@ -168,8 +174,24 @@ export async function POST(request: Request, context: { params: Promise<{ pieceI
     }
 
     const existingMemberSet = new Set(channelMembers.members);
-    const toInvite = targets.filter((member) => !existingMemberSet.has(member.slackUserId));
-    const alreadyMemberCount = targets.length - toInvite.length;
+    const notInChannel = targets.filter((member) => !existingMemberSet.has(member.slackUserId));
+    const alreadyMemberCount = targets.length - notInChannel.length;
+
+    if (dryRun) {
+      return NextResponse.json({
+        ok: true,
+        candidates: notInChannel.map((member) => ({ memberId: member.id, name: member.name, slackUserId: member.slackUserId })),
+        alreadyMemberCount,
+        missingSlackUserIds: members
+          .filter((member) => !member.slackUserId)
+          .map((member) => ({ memberId: member.id, name: member.name }))
+      });
+    }
+
+    // 確認画面で選んだ人だけを招待する（確認後に乗り番が変わっても、選ばれていない人は招待しない）
+    const toInvite = selectedMemberIds
+      ? notInChannel.filter((member) => selectedMemberIds.has(member.id))
+      : notInChannel;
 
     if (toInvite.length === 0) {
       return NextResponse.json({
