@@ -1774,6 +1774,35 @@ button:disabled:hover {
   box-shadow: inset 0 0 0 2px #e08a1e;
 }
 
+.piece-matrix thead th:nth-child(2) {
+  min-width: 5.5em;
+}
+
+.piece-matrix td.piece-matrix-confirmation {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.piece-matrix td.piece-matrix-confirmation.is-confirmed {
+  color: var(--success);
+}
+
+.piece-matrix td.piece-matrix-confirmation.is-outdated {
+  color: var(--warning);
+}
+
+.piece-matrix td.piece-matrix-confirmation.is-unconfirmed {
+  color: var(--muted);
+}
+
+.player-piece-list {
+  margin: 0;
+  padding-left: 1.4em;
+  display: grid;
+  gap: 4px;
+}
+
 .piece-matrix-cell {
   display: flex;
   align-items: center;

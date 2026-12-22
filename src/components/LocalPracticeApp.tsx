@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizePieceConfirmations, type PieceConfirmation } from "@/lib/pieceConfirmation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { APP_OUTDATED_EVENT, APP_VERSION, APP_VERSION_HEADER } from "@/lib/appVersion";
 
@@ -230,6 +231,8 @@ export type AppState = {
   practiceDays: LocalPracticeDay[];
   selectedPracticeDayId: string;
   recentMinutes: Record<string, number>;
+  // 奏者の「乗り番を確認しました」（memberId ごと）
+  pieceConfirmations: Record<string, PieceConfirmation>;
 };
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -409,7 +412,8 @@ const defaultState: AppState = {
   pieces: [],
   practiceDays: [defaultDay],
   selectedPracticeDayId: defaultDay.id,
-  recentMinutes: {}
+  recentMinutes: {},
+  pieceConfirmations: {}
 };
 
 export function makeId(prefix: string) {
@@ -511,12 +515,14 @@ function migrateState(value: unknown): AppState {
     : defaultState.members;
   const pieces = Array.isArray(saved.pieces) ? saved.pieces.map(normalizePiece) : defaultState.pieces;
   const recentMinutes = saved.recentMinutes ?? {};
+  const pieceConfirmations = normalizePieceConfirmations(saved.pieceConfirmations);
 
   if (Array.isArray(saved.practiceDays) && saved.practiceDays.length > 0) {
     return {
       members,
       pieces,
       recentMinutes,
+      pieceConfirmations,
       practiceDays: saved.practiceDays.map((day) =>
         ensureDefaultUtilitySlots({
           ...day,
@@ -562,6 +568,7 @@ function migrateState(value: unknown): AppState {
     members,
     pieces,
     recentMinutes,
+    pieceConfirmations,
     practiceDays: [ensureDefaultUtilitySlots(migratedDay)],
     selectedPracticeDayId: migratedDay.id
   };
@@ -733,6 +740,18 @@ async function putPieceMembershipPatches(patches: PieceMembershipPatch[]) {
   }
 
   return (await response.json()) as { ok: true; state: unknown; updatedAt?: string | null };
+}
+
+async function postPieceConfirmation(body: { memberId: string; confirmed: boolean; signature?: string }) {
+  const response = await fetch("/api/local-state/piece-confirmation", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const payload = (await response.json().catch(() => null)) as
+    | { ok?: boolean; error?: string; state?: unknown; updatedAt?: string | null }
+    | null;
+  return { ok: response.ok && payload?.ok === true, status: response.status, payload };
 }
 
 async function putPieceMembershipPatch(patch: PieceMembershipPatch) {
@@ -1071,6 +1090,36 @@ export function useLocalPracticeState() {
     }
   }
 
+  // 奏者の「乗り番を確認しました」。確認中に乗り番が変わっていたら、最新の状態に置き換えてエラー文を返す。
+  async function savePieceConfirmation(memberId: string, confirmed: boolean, signature: string) {
+    setSaveStatus("saving");
+    setSaveError("");
+
+    try {
+      const result = await postPieceConfirmation({ memberId, confirmed, signature });
+      if (result.payload?.state) {
+        const nextState = migrateState(result.payload.state);
+        shouldPersistRef.current = false;
+        setState(nextState);
+        cacheStateLocally(nextState);
+        rememberServerUpdatedAt(result.payload.updatedAt ?? null);
+      }
+      if (!result.ok) {
+        setSaveStatus("error");
+        const message = result.payload?.error ?? SAVE_ERROR_MESSAGE;
+        setSaveError(message);
+        return message;
+      }
+      setHasLocalMigrationCandidate(false);
+      setSaveStatus("saved");
+      return null;
+    } catch {
+      setSaveStatus("error");
+      setSaveError(SAVE_ERROR_MESSAGE);
+      return SAVE_ERROR_MESSAGE;
+    }
+  }
+
   async function saveAttendanceRecordPatch(patch: AttendanceRecordPatch) {
     setSaveStatus("saving");
     setSaveError("");
@@ -1125,6 +1174,7 @@ export function useLocalPracticeState() {
     saveAvailabilityPatch,
     savePieceMembership,
     savePieceMembershipPatches,
+    savePieceConfirmation,
     saveAttendanceRecordPatch,
     ensureAttendanceRecordSnapshot
   };

@@ -18,6 +18,7 @@ import {
   useLocalPracticeState
 } from "@/components/LocalPracticeApp";
 import type { LocalPracticeDay } from "@/components/LocalPracticeApp";
+import { getPieceAssignmentSignature, getPieceConfirmationStatus } from "@/lib/pieceConfirmation";
 const PLAYER_SELECTION_STORAGE_KEY = "nagosui-player-selection-v1";
 const PLAYER_AUTH_STORAGE_KEY = "nagosui-player-auth-v1";
 
@@ -197,6 +198,8 @@ export function PlayerApp() {
   const [memberId, setMemberId] = useState("");
   const [memberPassword, setMemberPassword] = useState("");
   const [memberPasswordConfirmation, setMemberPasswordConfirmation] = useState("");
+  const [pieceConfirmationMessage, setPieceConfirmationMessage] = useState<{ kind: "notice" | "error"; text: string } | null>(null);
+  const [isSavingPieceConfirmation, setIsSavingPieceConfirmation] = useState(false);
   const [authenticatedMemberId, setAuthenticatedMemberId] = useState("");
   const [selectedInputDayId, setSelectedInputDayId] = useState("");
   const [draftsByDay, setDraftsByDay] = useState<DraftByDay>({});
@@ -505,15 +508,20 @@ export function PlayerApp() {
     setSaveMessage(`${getPracticeDayLabel(savedDay)} の入力を未入力に戻しました。`);
   }
 
-  async function togglePiece(pieceId: string, checked: boolean) {
-    if (!selected) return;
+  // 乗り番は管理者が入力する。奏者は内容を見て「確認しました」をつけるだけ。
+  async function togglePieceConfirmation(checked: boolean) {
+    if (!selected || isSavingPieceConfirmation) return;
 
-    await localState.savePieceMembership({
-      pieceId,
-      memberId: selected.id,
-      selected: checked,
-      actor: "self"
-    });
+    setIsSavingPieceConfirmation(true);
+    setPieceConfirmationMessage(null);
+    const signature = getPieceAssignmentSignature(state.pieces, selected.id);
+    const error = await localState.savePieceConfirmation(selected.id, checked, signature);
+    setIsSavingPieceConfirmation(false);
+    if (error) {
+      setPieceConfirmationMessage({ kind: "error", text: error });
+      return;
+    }
+    setPieceConfirmationMessage(checked ? { kind: "notice", text: "乗り番の確認を記録しました。" } : null);
   }
 
   // パスワードはサーバーでハッシュ化して保存・照合する（ブラウザにはパスワード自体を持たない）
@@ -937,21 +945,45 @@ export function PlayerApp() {
 
           <section className="panel stack">
             <h2>自分が出る曲</h2>
-            {state.pieces.length === 0 ? <p className="muted">まだ曲が登録されていません。</p> : null}
-            {state.pieces.map((piece) => (
-              <label className="row" key={piece.id}>
-                <input
-                  style={{ width: "auto" }}
-                  type="checkbox"
-                  checked={piece.memberIds.includes(selected.id)}
-                  onChange={(event) => togglePiece(piece.id, event.target.checked)}
-                />
-                {piece.title}
-                {piece.memberIds.includes(selected.id) && piece.memberSections[selected.id] ? (
-                  <span className="muted">{piece.memberSections[selected.id]}</span>
-                ) : null}
-              </label>
-            ))}
+            <p className="muted">乗り番は管理者が入力しています。内容を確認して、下のチェックをつけてください。間違いがあれば管理者に連絡してください。</p>
+            {(() => {
+              const myPieces = state.pieces.filter((piece) => piece.memberIds.includes(selected.id));
+              const confirmationStatus = getPieceConfirmationStatus(state.pieceConfirmations, state.pieces, selected.id);
+              return (
+                <>
+                  {myPieces.length === 0 ? (
+                    <p className="muted">まだ乗り番が登録されていません。</p>
+                  ) : (
+                    <ul className="player-piece-list">
+                      {myPieces.map((piece) => (
+                        <li key={piece.id}>
+                          {piece.title}
+                          {piece.memberSections[selected.id] ? (
+                            <span className="muted"> {piece.memberSections[selected.id]}</span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {confirmationStatus === "outdated" ? (
+                    <p className="error">確認後に乗り番が変更されました。もう一度確認してください。</p>
+                  ) : null}
+                  <label className="row">
+                    <input
+                      style={{ width: "auto" }}
+                      type="checkbox"
+                      checked={confirmationStatus === "confirmed"}
+                      disabled={isSavingPieceConfirmation}
+                      onChange={(event) => togglePieceConfirmation(event.target.checked)}
+                    />
+                    乗り番（出る曲とセクション）を確認しました
+                  </label>
+                  {pieceConfirmationMessage ? (
+                    <p className={pieceConfirmationMessage.kind}>{pieceConfirmationMessage.text}</p>
+                  ) : null}
+                </>
+              );
+            })()}
           </section>
         </>
       ) : (

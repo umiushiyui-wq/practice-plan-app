@@ -13,8 +13,14 @@ import {
 } from "@/components/LocalPracticeApp";
 import type { Member, Piece, PieceMembershipPatch } from "@/components/LocalPracticeApp";
 import type { HistoryEntry } from "@/lib/history";
+import {
+  getPieceConfirmationStatus,
+  PIECE_CONFIRMATION_STATUS_LABELS,
+  type PieceConfirmationStatus
+} from "@/lib/pieceConfirmation";
 
 const ALL_PARTS_FILTER = "__all__";
+type ConfirmationFilter = "all" | "pending" | PieceConfirmationStatus;
 const UNSAVED_CONFIRM_MESSAGE = "保存していない変更があります。破棄して移動しますか？";
 
 type Cell = {
@@ -42,6 +48,7 @@ export function PieceMemberMatrixApp() {
   const { state, ready, savePieceMembershipPatches } = localState;
   const [drafts, setDrafts] = useState<Record<string, Cell>>({});
   const [partFilter, setPartFilter] = useState(ALL_PARTS_FILTER);
+  const [confirmationFilter, setConfirmationFilter] = useState<ConfirmationFilter>("all");
   const [isSaving, setIsSaving] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [message, setMessage] = useState<{ kind: "notice" | "error"; text: string } | null>(null);
@@ -52,11 +59,29 @@ export function PieceMemberMatrixApp() {
     () => getSortedInstrumentOptions(state.members.map((member) => member.instrument)),
     [state.members]
   );
+  // 確認状況は保存済みの乗り番で判定する（下書きは奏者にまだ見えていないため）
+  const confirmationStatuses = useMemo(() => {
+    const statuses: Record<string, PieceConfirmationStatus> = {};
+    for (const member of state.members) {
+      statuses[member.id] = getPieceConfirmationStatus(state.pieceConfirmations, state.pieces, member.id);
+    }
+    return statuses;
+  }, [state.members, state.pieces, state.pieceConfirmations]);
+  const confirmationCounts = useMemo(() => {
+    const counts: Record<PieceConfirmationStatus, number> = { confirmed: 0, outdated: 0, unconfirmed: 0 };
+    for (const status of Object.values(confirmationStatuses)) counts[status] += 1;
+    return counts;
+  }, [confirmationStatuses]);
   const visibleMembers = useMemo(() => {
     const sorted = [...state.members].sort(compareMembersByInstrument);
-    if (partFilter === ALL_PARTS_FILTER) return sorted;
-    return sorted.filter((member) => getInstrumentLabel(member.instrument) === partFilter);
-  }, [partFilter, state.members]);
+    return sorted.filter((member) => {
+      if (partFilter !== ALL_PARTS_FILTER && getInstrumentLabel(member.instrument) !== partFilter) return false;
+      const status = confirmationStatuses[member.id];
+      if (confirmationFilter === "all") return true;
+      if (confirmationFilter === "pending") return status !== "confirmed";
+      return status === confirmationFilter;
+    });
+  }, [partFilter, confirmationFilter, confirmationStatuses, state.members]);
 
   const pendingPatches = useMemo(() => {
     const patches: PieceMembershipPatch[] = [];
@@ -295,6 +320,20 @@ export function PieceMemberMatrixApp() {
             ))}
           </select>
         </label>
+        <label>
+          奏者の確認状況で絞り込む
+          <select value={confirmationFilter} onChange={(event) => setConfirmationFilter(event.target.value as ConfirmationFilter)}>
+            <option value="all">すべて</option>
+            <option value="pending">確認済み以外（未確認・要再確認）</option>
+            <option value="confirmed">確認済み</option>
+            <option value="outdated">要再確認</option>
+            <option value="unconfirmed">未確認</option>
+          </select>
+        </label>
+        <p className="muted">
+          奏者の確認状況: 確認済み {confirmationCounts.confirmed}人 / 要再確認 {confirmationCounts.outdated}人 / 未確認{" "}
+          {confirmationCounts.unconfirmed}人（要再確認 = 確認した後に乗り番かセクションが変わった人）
+        </p>
       </section>
 
       <LocalStateStatusPanel {...localState} />
@@ -318,6 +357,7 @@ export function PieceMemberMatrixApp() {
                 <thead>
                   <tr>
                     <th>メンバー</th>
+                    <th>確認</th>
                     {pieces.map((piece) => (
                       <th key={piece.id}>
                         <Link href={`/admin/pieces/${piece.id}`} onClick={confirmLeave}>
@@ -334,11 +374,14 @@ export function PieceMemberMatrixApp() {
                   {memberGroups.map((group) => [
                     <tr className="piece-matrix-part-row" key={`part-${group.part}`}>
                       <th>{group.part}</th>
-                      <td colSpan={pieces.length} />
+                      <td colSpan={pieces.length + 1} />
                     </tr>,
                     ...group.members.map(({ member, rowIndex }) => (
                       <tr key={member.id}>
                         <th>{member.name}</th>
+                        <td className={`piece-matrix-confirmation is-${confirmationStatuses[member.id]}`}>
+                          {PIECE_CONFIRMATION_STATUS_LABELS[confirmationStatuses[member.id]]}
+                        </td>
                         {pieces.map((piece, columnIndex) => {
                           const cell = getCell(piece, member.id);
                           const draft = drafts[cellKey(piece.id, member.id)];
