@@ -227,6 +227,25 @@ export function PlayerApp() {
   const canContinueWithPassword = hasUsablePassword
     ? !!selected && !!memberPassword.trim()
     : !!selected && !!memberPassword.trim() && !!memberPasswordConfirmation.trim() && passwordInputsMatch;
+
+  // パスワード入力後、乗り番をまだ確認していなければポップアップで促す（同じ人にはページを開いている間1回だけ）
+  const [isPieceConfirmationPromptOpen, setIsPieceConfirmationPromptOpen] = useState(false);
+  const promptedMemberIdsRef = useRef(new Set<string>());
+  const selectedPieceConfirmationStatus = selected
+    ? getPieceConfirmationStatus(state.pieceConfirmations, state.pieces, selected.id)
+    : null;
+  useEffect(() => {
+    if (!ready || !selected || !selectedIsReady || !selectedPieceConfirmationStatus) return;
+    if (selectedPieceConfirmationStatus === "confirmed") return;
+    if (promptedMemberIdsRef.current.has(selected.id)) return;
+    promptedMemberIdsRef.current.add(selected.id);
+    setIsPieceConfirmationPromptOpen(true);
+  }, [ready, selected, selectedIsReady, selectedPieceConfirmationStatus]);
+
+  function goToPieceConfirmation() {
+    setIsPieceConfirmationPromptOpen(false);
+    document.getElementById("my-pieces")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   const selectedDayHasSavedInput =
     !!selectedInputDay && !!selected && selectedInputDay.respondedMemberIds.includes(selected.id);
   const selectedInputDayNeedsResponse = !!selectedInputDay && !!selected && !selectedInputDay.respondedMemberIds.includes(selected.id);
@@ -939,32 +958,15 @@ export function PlayerApp() {
                 </div>
 
           </section>
-              </>
-            )}
-          </section>
 
-          <section className="panel stack">
+          <section id="my-pieces" className="panel stack">
             <h2>自分が出る曲</h2>
-            <p className="muted">乗り番は管理者が入力しています。内容を確認して、下のチェックをつけてください。間違いがあれば管理者に連絡してください。</p>
+            <p className="muted">乗り番は管理者が入力しています。下の一覧を確認して、チェックをつけてください。間違いがあれば管理者に連絡してください。</p>
             {(() => {
               const myPieces = state.pieces.filter((piece) => piece.memberIds.includes(selected.id));
               const confirmationStatus = getPieceConfirmationStatus(state.pieceConfirmations, state.pieces, selected.id);
               return (
                 <>
-                  {myPieces.length === 0 ? (
-                    <p className="muted">まだ乗り番が登録されていません。</p>
-                  ) : (
-                    <ul className="player-piece-list">
-                      {myPieces.map((piece) => (
-                        <li key={piece.id}>
-                          {piece.title}
-                          {piece.memberSections[selected.id] ? (
-                            <span className="muted"> {piece.memberSections[selected.id]}</span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
                   {confirmationStatus === "outdated" ? (
                     <p className="error">確認後に乗り番が変更されました。もう一度確認してください。</p>
                   ) : null}
@@ -981,16 +983,55 @@ export function PlayerApp() {
                   {pieceConfirmationMessage ? (
                     <p className={pieceConfirmationMessage.kind}>{pieceConfirmationMessage.text}</p>
                   ) : null}
+                  {myPieces.length === 0 ? (
+                    <p className="muted">まだ乗り番が登録されていません。</p>
+                  ) : (
+                    <ul className="player-piece-list">
+                      {myPieces.map((piece) => (
+                        <li key={piece.id}>
+                          {piece.title}
+                          {piece.memberSections[selected.id] ? (
+                            <span className="muted"> {piece.memberSections[selected.id]}</span>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </>
               );
             })()}
           </section>
+              </>
+            )}
+          </section>
+
         </>
       ) : (
         <section className="panel stack">
           <p className="muted">上で自分を選ぶと、その下に参加曲と出欠入力が表示されます。</p>
         </section>
       )}
+
+      {isPieceConfirmationPromptOpen && selectedIsReady ? (
+        <div className="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="piece-confirmation-prompt-title">
+          <div className="modal-card app-update-card">
+            <h2 id="piece-confirmation-prompt-title">ローテを確認してください</h2>
+            <p>
+              {selectedPieceConfirmationStatus === "outdated"
+                ? "前回の確認のあとにローテ（出る曲・セクション）が変更されました。もう一度確認して、チェックを入れてください。"
+                : "自分が出る曲とセクション（ローテ）を確認して、チェックを入れてください。"}
+            </p>
+            <div className="row">
+              <button type="button" onClick={goToPieceConfirmation}>
+                確認する
+              </button>
+              <button className="secondary" type="button" onClick={() => setIsPieceConfirmationPromptOpen(false)}>
+                あとで
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </main>
   );
 }
