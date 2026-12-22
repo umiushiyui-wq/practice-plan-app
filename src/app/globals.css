@@ -1952,3 +1952,21 @@ button:disabled:hover {
   border-radius: var(--radius);
   background: var(--accent-soft);
 }
+.slack-message-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14em, 1fr));
+  gap: 2px 12px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.slack-message-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7fafc;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+}

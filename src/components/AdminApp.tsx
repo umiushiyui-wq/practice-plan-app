@@ -634,6 +634,9 @@ export function AdminApp() {
           <Link className="button secondary" href="/admin/slack-reactions">
             Slackリアクション確認
           </Link>
+          <Link className="button secondary" href="/admin/slack-message">
+            Slackメッセージ送信
+          </Link>
         </div>
         {planMessage ? <div className="notice">{planMessage}</div> : null}
       </section>

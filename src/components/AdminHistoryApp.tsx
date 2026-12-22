@@ -13,7 +13,8 @@ const SLACK_KIND_LABELS: Record<SlackHistoryEntry["kind"], string> = {
   "attendance-image": "出欠画像送信",
   "schedule-change": "練習日時変更通知",
   "reaction-reminder": "リアクション催促",
-  "answer-confirmation": "入力内容の確認"
+  "answer-confirmation": "入力内容の確認",
+  "custom-message": "任意メッセージ"
 };
 
 function formatRecordedAt(iso: string) {
