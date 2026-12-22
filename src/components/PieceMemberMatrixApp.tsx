@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import {
   compareMembersByInstrument,
+  compareMembersByInstrumentAndGeneration,
+  getGenerationNumber,
   getInstrumentLabel,
   getSortedInstrumentOptions,
   LocalStateStatusPanel,
@@ -13,6 +15,7 @@ import {
 } from "@/components/LocalPracticeApp";
 import type { Member, Piece, PieceMembershipPatch } from "@/components/LocalPracticeApp";
 import type { HistoryEntry } from "@/lib/history";
+import { buildXlsx, XLSX_MIME_TYPE, type XlsxCell } from "@/lib/xlsx";
 import {
   getPieceConfirmationStatus,
   PIECE_CONFIRMATION_STATUS_LABELS,
@@ -274,6 +277,63 @@ export function PieceMemberMatrixApp() {
     setMessage(null);
   }
 
+  // 保存済みの乗り番を Excel に書き出す。行はパートごと、パート内は期の古い順（未入力は最後）→ 本名順。
+  function exportToExcel() {
+    if (isDirty && !confirm("保存していない変更はExcelに含まれません。保存済みの内容で出力しますか？")) return;
+
+    const header: XlsxCell[] = [
+      { value: "期", style: "header" },
+      { value: "本名", style: "header" },
+      { value: "名前", style: "header" },
+      { value: "確認", style: "header" },
+      ...pieces.map((piece) => ({
+        value: `${piece.title || "(無題)"}（${piece.memberIds.length}人）`,
+        style: "header" as const
+      }))
+    ];
+    const rows: XlsxCell[][] = [header];
+    const sortedMembers = [...state.members].sort(compareMembersByInstrumentAndGeneration);
+    let currentPart: string | null = null;
+
+    for (const member of sortedMembers) {
+      const part = getInstrumentLabel(member.instrument);
+      if (part !== currentPart) {
+        currentPart = part;
+        rows.push([{ value: part, style: "part" }, ...Array.from({ length: pieces.length + 3 }, () => ({ value: null, style: "part" as const }))]);
+      }
+      const generation = (member.generation ?? "").trim();
+      const status = confirmationStatuses[member.id];
+      rows.push([
+        { value: /^\d+$/.test(generation) ? (getGenerationNumber(generation) as number) : generation },
+        { value: member.realName ?? "" },
+        { value: member.name },
+        { value: PIECE_CONFIRMATION_STATUS_LABELS[status], style: status === "confirmed" ? "default" : "muted" },
+        ...pieces.map((piece): XlsxCell => {
+          if (!piece.memberIds.includes(member.id)) return { value: null };
+          return { value: piece.memberSections[member.id] || "○", style: "selected" };
+        })
+      ]);
+    }
+
+    const bytes = buildXlsx({
+      name: "乗り番表",
+      rows,
+      columnWidths: [6, 14, 14, 9, ...pieces.map(() => 14)],
+      frozenRows: 1,
+      frozenColumns: 3
+    });
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: XLSX_MIME_TYPE }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `乗り番表_${stamp}.xlsx`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   function confirmLeave(event: MouseEvent<HTMLAnchorElement>) {
     if (isDirty && !confirm(UNSAVED_CONFIRM_MESSAGE)) event.preventDefault();
   }
@@ -303,6 +363,12 @@ export function PieceMemberMatrixApp() {
         <p className="muted">
           操作: ↑↓ / Enter で上下に移動、←→ で左右に移動（文字の端で）。空欄でスペースを押すと「セクション未定のまま乗る / 降りる」を切り替え。Esc でそのマスを保存済みの状態に戻します。
         </p>
+        <div className="row">
+          <button className="secondary" type="button" onClick={exportToExcel} disabled={!ready || pieces.length === 0}>
+            Excelで出力
+          </button>
+          <span className="muted">保存済みの乗り番を出力します。並びはパートごと、パート内は期の古い順です。</span>
+        </div>
         <div className="row">
           <button className="secondary" type="button" onClick={restoreSectionsFromHistory} disabled={!ready || isRestoring || isSaving}>
             {isRestoring ? "読み込み中..." : "履歴からセクションを下書きに読み込む"}

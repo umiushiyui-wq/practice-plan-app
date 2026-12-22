@@ -53,6 +53,27 @@ export function compareMembersByInstrument<T extends { instrument: string; name:
   return order || first.name.localeCompare(second.name, "ja");
 }
 
+// 期（"45" や "45期" など）の数字部分。数字がなければ null
+export function getGenerationNumber(generation: string | undefined): number | null {
+  const match = (generation ?? "").normalize("NFKC").match(/\d+/);
+  return match ? Number(match[0]) : null;
+}
+
+// パート順 → 期の古い順（期が未入力の人は最後）→ 本名 → 表示名
+export function compareMembersByInstrumentAndGeneration<
+  T extends { instrument: string; name: string; realName?: string; generation?: string }
+>(first: T, second: T) {
+  const order = getInstrumentSortIndex(first.instrument) - getInstrumentSortIndex(second.instrument);
+  if (order) return order;
+  const firstGeneration = getGenerationNumber(first.generation) ?? Number.MAX_SAFE_INTEGER;
+  const secondGeneration = getGenerationNumber(second.generation) ?? Number.MAX_SAFE_INTEGER;
+  return (
+    firstGeneration - secondGeneration ||
+    (first.realName || first.name).localeCompare(second.realName || second.name, "ja") ||
+    first.name.localeCompare(second.name, "ja")
+  );
+}
+
 // 乗り番のセクション名（例: "Fl 2nd", "A.Sax 1st", "St.B"）の先頭にある楽器略称をスコア順に並べる。
 // ふるぼえ・低音のように1パートに複数楽器がいる場合も、パート内で楽器ごとにまとまるようにするため。
 const CONDUCTOR_SECTION_ALIASES = ["cond", "conductor", "指揮", "指揮者"];
@@ -165,6 +186,9 @@ export type Member = {
   instrument: string;
   part: string;
   slackUserId?: string;
+  // 本名と期（乗り番表のExcel出力で使う。name はニックネームなどの表示名）
+  realName?: string;
+  generation?: string;
 }
 
 export type Piece = {
@@ -510,7 +534,12 @@ function migrateState(value: unknown): AppState {
     ? saved.members.map((member) => {
         // 旧データに残っているパスワードは画面側では持たない
         const { password: _password, ...rest } = member as Member & { password?: unknown };
-        return { ...rest, slackUserId: typeof member.slackUserId === "string" ? member.slackUserId : "" };
+        return {
+          ...rest,
+          slackUserId: typeof member.slackUserId === "string" ? member.slackUserId : "",
+          realName: typeof member.realName === "string" ? member.realName : "",
+          generation: typeof member.generation === "string" ? member.generation : ""
+        };
       })
     : defaultState.members;
   const pieces = Array.isArray(saved.pieces) ? saved.pieces.map(normalizePiece) : defaultState.pieces;
